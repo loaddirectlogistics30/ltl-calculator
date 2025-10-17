@@ -1,0 +1,1382 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { Truck, Package, Anchor, Ruler, Scale, Calendar, Trash2, Zap, Cloud, DollarSign, Menu, X, Rocket, Database, BarChart3, Settings, MapPin, Route, Clock, Minus, User, Palette, Briefcase, Building2, ListOrdered, Tag, Hash, Box } from 'lucide-react';
+
+/**
+ * --- UTILITY CONSTANTS & MOCK DATA ---
+ */
+const TRUCK_DEFAULT = { length: 26.0, width: 8.0, maxWeight: 10000.0 };
+const AXLE_WINDOW = { min: 14.5, max: 18.5 }; // Optimal COG position for a 26ft box truck (from Cab)
+const COLOR_PALETTE = ["#4f46e5", "#06b6d4", "#f97316", "#10b981", "#ef4444", "#8b5cf6"]; 
+
+const MOCK_ROUTES = [
+    { name: "Memphis to Chicago", query: "current travel conditions from Memphis TN to Chicago IL" },
+    { name: "LA to Dallas", query: "current travel conditions from Los Angeles CA to Dallas TX" },
+    { name: "NYC to Miami", query: "current travel conditions from New York to Miami FL" },
+];
+
+const US_STATES = [
+    "California", "Texas", "Florida", "New York", "Illinois", "Pennsylvania", "Ohio", "Georgia", "North Carolina", 
+    "Michigan", "New Jersey", "Virginia", "Washington", "Arizona", "Massachusetts", "Tennessee", "Indiana", 
+    "Missouri", "Maryland", "Wisconsin", "Colorado", "Minnesota", "South Carolina", "Alabama", "Louisiana", 
+    "Kentucky", "Oregon", "Oklahoma", "Connecticut", "Utah", "Iowa", "Nevada", "Arkansas", "Mississippi", 
+    "Kansas", "Nebraska", "West Virginia", "Idaho", "New Mexico", "Hawaii", "New Hampshire", "Maine", "Rhode Island", 
+    "Montana", "Delaware", "South Dakota", "North Dakota", "Alaska", "Vermont", "Wyoming"
+].sort();
+
+// Stable initial state for all form inputs
+const INITIAL_LOAD_INPUTS = {
+    loadLength: '',
+    loadWidth: '',
+    loadHeight: '',
+    loadWeight: '',
+    deliveryDate: '',
+    isStackable: true,
+    loadRefId: '',
+    commodity: '',
+    quantity: ''
+};
+
+/**
+ * --- API/FIREBASE PLACEHOLDERS ---
+ */
+const useLiveFetch = (type, query) => {
+    const [data, setData] = useState(null);
+    const [loading, setLoading] = useState(false);
+    
+    useEffect(() => {
+        if (!query) return;
+
+        const fetchData = async () => {
+            setLoading(true);
+            // Simulate API call delay
+            await new Promise(resolve => setTimeout(resolve, 1500)); 
+            
+            let mockData;
+            if (type === 'route') {
+                mockData = query.includes("Memphis") ? 
+                    "Moderate rain expected across Illinois. I-57 has minor construction delays. No major closures reported. Drivers should expect 1-2 hours of weather-related slowdowns." :
+                    "Severe heat warnings in Texas, impacting delivery windows. Expect elevated spot rates due to capacity tightening in the Southwest region.";
+            } else if (type === 'market') {
+                const rate = (Math.random() * (2.8 - 1.9) + 1.9).toFixed(2);
+                const fuel = (Math.random() * (4.2 - 3.5) + 3.5).toFixed(2);
+                mockData = { rate, fuel };
+            } else if (type === 'news') {
+                mockData = [
+                    "Spot Rate Index up 3.5% this week, driven by Port congestion in LA/Long Beach.",
+                    "HOS Compliance Checkpoints increased on I-80 corridor; plan for additional transit time.",
+                    "Q4 capacity forecast tightens due to peak season volume; secure high-priority freight now."
+                ];
+            }
+            
+            setData(mockData);
+            setLoading(false);
+        };
+        fetchData();
+    }, [query, type]);
+
+    return { data, loading };
+};
+
+const useFirebase = () => {
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+    const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+    
+    const [isReady, setIsReady] = useState(false);
+    const [userId, setUserId] = useState(null);
+
+    useEffect(() => {
+        if (firebaseConfig) {
+            // In a real app, initialize Firebase here
+            
+            // Simulating successful connection and authentication
+            setTimeout(() => {
+                const mockUserId = initialAuthToken ? 'authenticated-user-123' : 'anonymous-user-456';
+                setUserId(mockUserId);
+                setIsReady(true);
+                console.log("Firebase Mock Ready. User ID:", mockUserId);
+            }, 500);
+        } else {
+             // Fallback for environments without Firebase config
+            setTimeout(() => {
+                setUserId('mock-user-' + Math.random().toString(36).substring(2, 9));
+                setIsReady(true);
+            }, 500);
+        }
+    }, [firebaseConfig, initialAuthToken]);
+
+
+    const savePlan = (plan) => { 
+        if (!isReady) { console.error("Firebase not ready to save."); return null; }
+        console.log(`Plan saved for ${userId} (MOCK):`, plan.id); 
+        return plan.id; 
+    };
+    
+    const loadPlan = (id) => { 
+        if (!isReady) { console.error("Firebase not ready to load."); return null; }
+        console.log(`Plan loaded from Firestore (MOCK): ${id} for user ${userId}`); 
+        return null; 
+    };
+
+    const saveSettings = (settings) => {
+        if (!isReady) { console.error("Firebase not ready to save settings."); return null; }
+        console.log(`Settings saved for ${userId} (MOCK):`, settings); 
+        return settings;
+    };
+    
+    const loadSettings = () => { 
+        if (!isReady) { console.error("Firebase not ready to load settings."); return null; }
+        console.log(`Attempting to load settings from Firestore (MOCK) for user ${userId}`); 
+        
+        return new Promise(resolve => {
+            setTimeout(() => {
+                const mockSettings = {
+                    userName: "Alex Johnson",
+                    email: "alex.johnson@ldlhub.com",
+                    dotNumber: "2243200",
+                    companyName: "King of Freight LLC", 
+                    carrierName: "Johnson Trucking Inc." 
+                };
+                console.log("Mock settings loaded.");
+                resolve(mockSettings);
+            }, 500);
+        });
+    };
+
+
+    return { isReady, userId, savePlan, loadPlan, saveSettings, loadSettings };
+};
+
+const useMapData = (origin, destination) => {
+    const [mapData, setMapData] = useState({ mileage: 0, time: 0 });
+    const [loading, setLoading] = useState(false);
+
+    useEffect(() => {
+        const fetchData = async () => {
+            if (!origin || !destination) {
+                setMapData({ mileage: 0, time: 0 });
+                return;
+            }
+            setLoading(true);
+            // SIMULATION: Calculate mock mileage and time 
+            await new Promise(resolve => setTimeout(resolve, 800));
+            
+            // Generate stable but slightly varied distance based on input string lengths
+            const baseMileage = 613; 
+            const seed = (origin.length + destination.length) % 10;
+            const newMileage = (baseMileage + (seed * 50)).toFixed(2);
+            const newTime = (newMileage / 50).toFixed(1); // Avg 50 MPH
+            
+            setMapData({ mileage: parseFloat(newMileage), time: parseFloat(newTime) });
+            setLoading(false);
+        };
+        fetchData();
+    }, [origin, destination]);
+
+    return { mapData, loading };
+};
+
+
+/**
+ * --- PACKING AND CALCULATIONS ---
+ */
+const calculateLoadPlan = (loads, truck) => {
+    const { length: truckLengthFt, width: truckWidthFt, maxWeight: maxWeightLbs } = truck;
+
+    // Prioritize packing by delivery date (earliest first)
+    const sortedLoads = [...loads].sort((a, b) => {
+        if (a.deliveryDate < b.deliveryDate) return -1;
+        if (a.deliveryDate > b.deliveryDate) return 1;
+        return 0;
+    });
+
+    const packedLoads = [];
+    let totalWeight = 0.0;
+    let totalMoment = 0.0; 
+    let totalVolume = 0.0;
+    let currentXPosition = 0.0; 
+    let currentYPosition = 0.0; 
+    let maxLaneLength = 0.0; 
+
+    for (let i = 0; i < sortedLoads.length; i++) {
+        const load = sortedLoads[i];
+        
+        if (totalWeight + load.weightLbs > maxWeightLbs) continue;
+
+        let packedX = -1;
+        let packedY = -1;
+
+        if (currentYPosition + load.widthFt <= truckWidthFt) {
+            if (currentXPosition + load.lengthFt > truckLengthFt) continue; 
+            
+            packedX = currentXPosition;
+            packedY = currentYPosition;
+            
+            currentYPosition += load.widthFt;
+            maxLaneLength = Math.max(maxLaneLength, load.lengthFt);
+
+        } else {
+            currentXPosition += maxLaneLength;
+            
+            if (currentXPosition + load.lengthFt > truckLengthFt) break; 
+
+            currentYPosition = 0.0;
+            maxLaneLength = 0.0;
+
+            packedX = currentXPosition;
+            packedY = currentYPosition;
+            
+            currentYPosition += load.widthFt;
+            maxLaneLength = load.lengthFt;
+        }
+
+        if (packedX !== -1) {
+            const loadCenter = packedX + (load.lengthFt / 2);
+            
+            packedLoads.push({
+                ...load,
+                xOffset: packedX,
+                yOffset: packedY,
+                loadCenter: loadCenter,
+                color: COLOR_PALETTE[i % COLOR_PALETTE.length],
+            });
+
+            totalWeight += load.weightLbs;
+            totalVolume += load.volumeCuFt;
+            totalMoment += load.weightLbs * loadCenter; 
+        }
+    }
+
+    const finalLengthUsed = currentXPosition + maxLaneLength;
+    const loadCOG = totalWeight > 0 ? totalMoment / totalWeight : 0; 
+    
+    const deliveryOrder = packedLoads
+        .sort((a, b) => (b.xOffset + b.lengthFt) - (a.xOffset + a.lengthFt)) 
+        .map(load => `ID ${load.id} (${load.deliveryDate})`);
+
+
+    return {
+        packedLoads,
+        totalWeight,
+        totalVolume,
+        loadCOG,
+        finalLengthUsed,
+        deliveryOrder
+    };
+};
+
+/**
+ * --- REACT COMPONENTS ---
+ */
+
+const LoadList = ({ loads, onDelete }) => {
+    if (loads.length === 0) {
+        return <p className="text-gray-400 italic p-3">No loads added. Start planning!</p>;
+    }
+    return (
+        <ul className="space-y-2 max-h-96 overflow-y-auto pr-2">
+            {loads.map((load, index) => (
+                <li key={load.id} className="flex justify-between items-center bg-slate-800/50 p-3 rounded-xl border border-slate-700">
+                    <div className="flex flex-col text-sm">
+                        <span className="font-bold text-cyan-400">
+                            Load #{load.id} 
+                            {load.loadRefId && <span className="text-yellow-400 ml-2"> (Ref: {load.loadRefId})</span>}
+                        </span>
+                        <span className="text-xs text-gray-400">
+                            {load.commodity || 'General Freight'} | {load.quantity} Units
+                        </span>
+                        <span className="text-xs text-gray-400">
+                            {load.lengthFt}x{load.widthFt}x{load.heightFt} ft | **{load.weightLbs.toLocaleString()} lbs**
+                            | Delivery: {load.deliveryDate}
+                        </span>
+                    </div>
+                    <div className="flex items-center space-x-3">
+                        <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
+                            load.isStackable ? 'bg-green-600/50 text-green-300' : 'bg-red-600/50 text-red-300'
+                        }`}>
+                            {load.isStackable ? 'Stackable' : 'No Stack'}
+                        </span>
+                        <button 
+                            onClick={() => onDelete(load.id)}
+                            className="text-red-400 hover:text-red-300 p-1 rounded-full hover:bg-slate-700 transition"
+                        >
+                            <Trash2 size={16} />
+                        </button>
+                    </div>
+                </li>
+            ))}
+        </ul>
+    );
+};
+
+
+const ReportDetail = ({ label, value, color = 'text-white' }) => (
+    <div className="flex flex-col">
+        <span className="text-sm font-medium text-gray-400">{label}</span>
+        <span className={`text-xl font-bold ${color}`}>{value}</span>
+    </div>
+);
+
+
+const TruckCanvas = React.memo(({ packedLoads, truckLengthFt, truckWidthFt, finalLengthUsed }) => {
+    const canvasRef = React.useRef(null);
+    
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return; 
+
+        const draw = () => {
+            const containerWidth = canvas.parentElement ? canvas.parentElement.offsetWidth : 800;
+            const ratio = truckLengthFt / truckWidthFt; 
+            
+            canvas.width = containerWidth;
+            canvas.height = containerWidth / ratio;
+            const canvasHeight = canvas.height;
+            
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            const scaleX = canvas.width / truckLengthFt;
+            const scaleY = canvas.height / truckWidthFt;
+
+            // Draw the truck bed outline
+            ctx.strokeStyle = '#64748B';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Optimal COG Zone (Safe Axle Window)
+            const cogMinX = AXLE_WINDOW.min * scaleX;
+            const cogMaxX = AXLE_WINDOW.max * scaleX;
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.15)'; // Red-400 for safety warning zone
+            ctx.fillRect(cogMinX, 0, cogMaxX - cogMinX, canvasHeight);
+
+            // Draw loads
+            packedLoads.forEach((load) => {
+                const x = load.xOffset * scaleX;
+                const y = load.yOffset * scaleY;
+                const w = load.lengthFt * scaleX;
+                const h = load.widthFt * scaleY;
+
+                ctx.fillStyle = load.color;
+                ctx.fillRect(x, y, w, h);
+                ctx.strokeStyle = '#0F172A'; // Dark stroke for separation
+                ctx.lineWidth = 1;
+                ctx.strokeRect(x, y, w, h);
+
+                // --- Draw detailed load information ---
+                ctx.fillStyle = '#FFFFFF';
+                // Calculate font size based on the smaller dimension of the load box
+                const maxLineLength = Math.min(w, h);
+                const baseFontSize = Math.min(18, Math.max(8, maxLineLength / 4)); 
+                
+                // Line 1: ID and Weight (Bold)
+                const line1 = `ID ${load.id} | ${load.weightLbs.toLocaleString(undefined, { maximumFractionDigits: 0 })} lbs`;
+                
+                // Line 2: Delivery Date (Smaller)
+                const line2 = load.deliveryDate;
+                
+                // Center two lines vertically
+                const textBlockHeight = baseFontSize * 2.5; 
+                const startY = y + h / 2 - (textBlockHeight / 2) + (baseFontSize * 0.4); 
+
+                // Draw Line 1 (Weight and ID)
+                ctx.font = `bold ${baseFontSize * 0.9}px Inter, sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(line1, x + w / 2, startY);
+                
+                // Draw Line 2 (Date)
+                ctx.font = `${baseFontSize * 0.7}px Inter, sans-serif`; 
+                ctx.fillText(line2, x + w / 2, startY + baseFontSize * 1.2);
+            });
+            
+            // Draw the final fill line
+            if (finalLengthUsed > 0) {
+                const lineX = finalLengthUsed * scaleX;
+                ctx.beginPath();
+                const color = finalLengthUsed / truckLengthFt > 0.95 ? 'red' : '#38BDF8'; 
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 3;
+                ctx.setLineDash([8, 8]); 
+                ctx.moveTo(lineX, 0);
+                ctx.lineTo(lineX, canvasHeight);
+                ctx.stroke();
+                ctx.setLineDash([]); 
+            }
+        };
+
+        let observer;
+        if (window.ResizeObserver && canvas.parentElement) {
+            observer = new ResizeObserver(entries => {
+                for (let entry of entries) {
+                    if (entry.target === canvas.parentElement) {
+                        draw(); 
+                    }
+                }
+            });
+            observer.observe(canvas.parentElement);
+        }
+        
+        draw(); 
+
+        return () => {
+            if (observer && canvas.parentElement) {
+                observer.unobserve(canvas.parentElement);
+            }
+        };
+    }, [packedLoads, truckLengthFt, truckWidthFt, finalLengthUsed]);
+
+    return (
+        <canvas ref={canvasRef} className="w-full h-auto rounded-lg shadow-inner bg-slate-900/50" />
+    );
+});
+
+const LiveDataCard = ({ title, icon: Icon, children }) => (
+    <div className="bg-slate-800 p-5 rounded-2xl border-t-4 border-indigo-500/50 shadow-2xl shadow-indigo-500/10 h-full">
+        <h2 className="text-xl font-bold mb-3 text-white flex items-center space-x-2">
+            <Icon size={20} className="text-cyan-400" />
+            <span>{title}</span>
+        </h2>
+        <div className="text-sm text-gray-300 space-y-3">
+            {children}
+        </div>
+    </div>
+);
+
+
+/**
+ * --- MAIN APP COMPONENT ---
+ */
+const App = () => {
+    // 1. Global States
+    const [truckSpecs, setTruckSpecs] = useState(TRUCK_DEFAULT);
+    const [loads, setLoads] = useState([]);
+    const [savedTrips, setSavedTrips] = useState([]); // NEW: State for saved trips/reports
+    const [selectedReportId, setSelectedReportId] = useState(null); // NEW: State for viewing report detail
+    const [loadInputs, setLoadInputs] = useState(INITIAL_LOAD_INPUTS);
+    const [error, setError] = useState(null);
+    const [activePage, setActivePage] = useState('Cover'); 
+    const [origin, setOrigin] = useState('Holley, NY'); 
+    const [destination, setDestination] = useState('Belfast, ME'); 
+    const [orderNumber, setOrderNumber] = useState('KOF-7359-A'); // Overall Trip Order Number
+    
+    // States for Settings
+    const [settings, setSettings] = useState({ 
+        userName: '', 
+        email: '', 
+        dotNumber: '',
+        companyName: '',
+        carrierName: ''
+    });
+    const [settingsTab, setSettingsTab] = useState('Profile');
+    const [settingsLoading, setSettingsLoading] = useState(true);
+
+    // 2. Live Data Hooks
+    const [selectedRoute, setSelectedRoute] = useState(MOCK_ROUTES[0].query);
+    const [selectedState, setSelectedState] = useState(US_STATES[0]);
+    const routeConditions = useLiveFetch('route', selectedRoute);
+    const marketIntelligence = useLiveFetch('market', selectedState);
+    const freightNews = useLiveFetch('news', 'freight capacity and spot rates');
+    const { mapData, loading: mapLoading } = useMapData(origin, destination); 
+    
+    // 3. Firebase Context
+    const { isReady, userId, savePlan, loadPlan, saveSettings, loadSettings } = useFirebase();
+
+    // Load settings on component mount (when auth is ready)
+    useEffect(() => {
+        if (isReady && userId) {
+            setSettingsLoading(true);
+            loadSettings().then(data => {
+                if (data) {
+                    setSettings(data);
+                }
+                setSettingsLoading(false);
+            });
+        }
+    }, [isReady, userId]); 
+
+    // Memoized calculation for performance
+    const { packedLoads, totalWeight, totalVolume, loadCOG, finalLengthUsed, deliveryOrder } = useMemo(() => {
+        return calculateLoadPlan(loads, truckSpecs);
+    }, [loads, truckSpecs]);
+
+    // Consolidated Plan Data for Reports
+    const currentPlan = useMemo(() => ({
+        orderNumber,
+        origin,
+        destination,
+        mapData,
+        truckSpecs,
+        totalWeight,
+        totalVolume,
+        loadCOG,
+        finalLengthUsed,
+        loads: packedLoads,
+        deliveryOrder
+    }), [orderNumber, origin, destination, mapData, truckSpecs, totalWeight, totalVolume, loadCOG, finalLengthUsed, packedLoads, deliveryOrder]);
+
+    const handleTruckSpecChange = (e) => {
+        setTruckSpecs(prev => ({ ...prev, [e.target.id]: parseFloat(e.target.value) || 0 }));
+    };
+
+    // Correctly handle checkbox boolean state vs. text value
+    const handleLoadInputChange = (e) => {
+        const { id, value, type, checked } = e.target;
+        
+        setLoadInputs(prev => ({ 
+            ...prev, 
+            [id]: type === 'checkbox' ? checked : value 
+        }));
+    };
+    
+    const handleAddLoad = () => {
+        const { loadLength, loadWidth, loadHeight, loadWeight, deliveryDate, isStackable, loadRefId, commodity, quantity } = loadInputs;
+        
+        const l = parseFloat(loadLength);
+        const w = parseFloat(loadWidth);
+        const h = parseFloat(loadHeight);
+        const wt = parseFloat(loadWeight);
+        const q = parseInt(quantity) || 1; // Default quantity to 1
+
+        if (isNaN(l) || isNaN(w) || isNaN(h) || isNaN(wt) || !deliveryDate) {
+            setError("Please ensure all L, W, H, Weight fields are valid numbers and Delivery Date is selected.");
+            return;
+        }
+
+        setError(null);
+        
+        const newLoad = {
+            id: loads.length + 1, // Visual/Packing ID
+            loadRefId: loadRefId || `PRO-${(Math.random() * 100000).toFixed(0)}`, // User-defined or generated reference ID
+            commodity: commodity || 'Mixed Freight',
+            quantity: q,
+            lengthFt: l,
+            widthFt: w,
+            heightFt: h,
+            weightLbs: wt,
+            deliveryDate: deliveryDate,
+            isStackable: isStackable, 
+            volumeCuFt: l * w * h,
+            densityLbsFt: (wt / (l * w * h)).toFixed(2)
+        };
+
+        setLoads(prev => [...prev, newLoad]);
+        setLoadInputs(INITIAL_LOAD_INPUTS);
+    };
+
+    const handleDeleteLoad = useCallback((idToDelete) => {
+        setLoads(prev => prev.filter(load => load.id !== idToDelete).map((load, index) => ({ ...load, id: index + 1 })));
+    }, []);
+
+    const handleClearLoads = () => {
+        setLoads([]);
+        setLoadInputs(INITIAL_LOAD_INPUTS); // Reset inputs when clearing manifest
+        setError(null);
+    };
+    
+    // NEW: Function to save the current load plan as a completed Trip Report
+    const handleSaveTrip = () => {
+        if (loads.length === 0) {
+            setError("Cannot save an empty trip. Please add loads first.");
+            return;
+        }
+        
+        const tripId = `TRIP-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        
+        // Create a copy of the current plan to save
+        const tripToSave = {
+            id: tripId,
+            date: new Date().toISOString().split('T')[0],
+            ...currentPlan
+        };
+
+        setSavedTrips(prev => [...prev, tripToSave]);
+        handleClearLoads(); // Clear current loads after saving the trip
+        setError(null);
+        savePlan(tripToSave); // Call mock persistence
+        setActivePage('Reports'); // Navigate to reports after saving
+    };
+
+    // NEW: Function to delete a trip report
+    const handleDeleteTrip = (tripId) => {
+        setSavedTrips(prev => prev.filter(trip => trip.id !== tripId));
+        setSelectedReportId(null); // Clear detail view if the deleted one was selected
+        console.log(`Trip ${tripId} deleted.`);
+    };
+
+    // Settings Handlers
+    const handleSettingsChange = (e) => {
+        setSettings(prev => ({ ...prev, [e.target.id]: e.target.value }));
+    };
+    
+    const handleSaveSettings = () => {
+        saveSettings(settings);
+    };
+
+
+    // --- COMPONENTS FOR RENDERING ---
+    
+    const Sidebar = () => {
+        const navItems = [
+            { name: 'Dashboard', icon: Truck },
+            { name: 'Load Planning', icon: Package }, 
+            { name: 'Reports', icon: BarChart3 },
+            { name: 'Settings', icon: Settings },
+        ];
+
+        return (
+            <aside className="hidden md:block fixed inset-y-0 left-0 z-50 w-64 transform bg-slate-900 p-4 transition-transform duration-300 md:relative md:translate-x-0 border-r border-slate-800">
+                <div className="flex justify-between items-center mb-10">
+                    <div className="flex items-center space-x-2">
+                         <Rocket className="text-cyan-400" size={28} />
+                         <h1 className="text-2xl font-bold text-cyan-400 tracking-wider">
+                           LDL <span className="text-gray-200">HUB</span>
+                         </h1>
+                    </div>
+                </div>
+                <nav>
+                    {navItems.map((item) => {
+                        const isActive = activePage === item.name;
+                        return (
+                            <a
+                                key={item.name}
+                                href="#"
+                                onClick={(e) => { e.preventDefault(); setActivePage(item.name); }}
+                                className={`flex items-center space-x-3 p-3 mb-2 rounded-xl transition-all duration-200 ${
+                                  isActive
+                                    ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/30 font-semibold'
+                                    : 'text-gray-400 hover:bg-slate-800 hover:text-white'
+                                }`}
+                            >
+                                <item.icon size={20} />
+                                <span className="font-medium">{item.name}</span>
+                            </a>
+                        );
+                    })}
+                </nav>
+            </aside>
+        );
+    };
+    
+    const RenderSettings = () => {
+        const [saveMessage, setSaveMessage] = useState(null);
+
+        const handleSave = () => {
+            handleSaveSettings();
+            setSaveMessage('Profile saved successfully!');
+            setTimeout(() => setSaveMessage(null), 3000); // Clear message after 3 seconds
+        };
+
+        const tabs = [
+            { key: 'Profile', name: 'User Profile', icon: User },
+            { key: 'Appearance', name: 'Appearance', icon: Palette },
+            { key: 'API', name: 'API Keys', icon: Zap },
+        ];
+        
+        const UserProfileTab = () => {
+            const fields = [
+                { id: 'userName', label: 'User Name', icon: User },
+                { id: 'companyName', label: 'Company Name', icon: Building2 },
+                { id: 'carrierName', label: 'Carrier Name', icon: Truck },
+                { id: 'email', label: 'Email', icon: Zap, type: 'email' },
+                { id: 'dotNumber', label: 'USDOT Number', icon: Database, type: 'text' },
+            ];
+
+            return (
+                <div className="space-y-6">
+                    <h3 className="text-2xl font-semibold text-white border-b border-slate-700 pb-2 mb-4">User Credentials</h3>
+                    
+                    {fields.map(field => (
+                        <div key={field.id}>
+                            <label className="block text-sm font-medium text-gray-400 flex items-center mb-1">
+                                <field.icon size={16} className="mr-2 text-indigo-400" />
+                                {field.label}
+                            </label>
+                            <input 
+                                type={field.type || 'text'} 
+                                id={field.id} 
+                                value={settings[field.id]} 
+                                onChange={handleSettingsChange} 
+                                className="w-full p-3 bg-slate-700 border border-slate-600 rounded-xl text-white focus:ring-indigo-500 focus:border-indigo-500" 
+                                placeholder={`Enter your ${field.label.toLowerCase()}`}
+                                disabled={settingsLoading}
+                            />
+                        </div>
+                    ))}
+                    
+                    <div className="pt-4">
+                        <button 
+                            onClick={handleSave} 
+                            disabled={settingsLoading || !isReady}
+                            className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl hover:bg-indigo-500 shadow-lg shadow-indigo-500/40 transition disabled:opacity-50"
+                        >
+                            Save Profile Settings
+                        </button>
+                        {saveMessage && (
+                            <div className="mt-4 p-3 bg-green-600/50 text-green-200 rounded-xl text-center font-medium">
+                                {saveMessage}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+        
+        const OtherTab = ({ tabName }) => (
+            <div className="p-8 border border-slate-700 rounded-xl text-gray-400 bg-slate-700/50">
+                <h3 className="text-xl font-semibold text-white mb-4">{tabName} Settings</h3>
+                <p>Configuration options for {tabName} will be implemented here soon!</p>
+            </div>
+        );
+
+        return (
+            <main className="flex-1 p-4 md:p-8 overflow-y-auto w-full min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-color-slate-950)_0%,_var(--tw-color-gray-900)_100%)]">
+                <h1 className="text-4xl font-extrabold text-white mb-6 md:mb-10 border-b border-slate-800 pb-3">
+                    Application Settings
+                </h1>
+                
+                <p className="text-gray-400 mb-6">Current User ID: <span className="text-cyan-400 font-mono">{userId || 'Loading...'}</span></p>
+
+                <div className="flex space-x-4 mb-8 border-b border-slate-700">
+                    {tabs.map(tab => (
+                        <button
+                            key={tab.key}
+                            onClick={() => setSettingsTab(tab.key)}
+                            className={`px-4 py-3 text-lg font-medium transition-colors duration-200 flex items-center space-x-2 ${
+                                settingsTab === tab.key 
+                                    ? 'text-indigo-400 border-b-4 border-indigo-500' 
+                                    : 'text-gray-400 hover:text-white'
+                            }`}
+                        >
+                            <tab.icon size={18} />
+                            <span>{tab.name}</span>
+                        </button>
+                    ))}
+                </div>
+
+                <div className="max-w-3xl mx-auto bg-slate-800 p-8 rounded-2xl shadow-2xl">
+                    {settingsLoading && (
+                        <div className="text-center p-10 text-gray-400">
+                            <svg className="animate-spin h-6 w-6 text-indigo-400 mx-auto mb-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                            <p>Loading user profile...</p>
+                        </div>
+                    )}
+                    {!settingsLoading && settingsTab === 'Profile' && <UserProfileTab />}
+                    {!settingsLoading && settingsTab !== 'Profile' && <OtherTab tabName={settingsTab} />}
+                </div>
+            </main>
+        );
+    }
+    
+    // Map Visualization Component (kept for data but not rendered here)
+    const MapVisualization = () => {
+        const mapBaseUrl = "https://placehold.co/800x300/0F172A/06B6D4?text="; 
+        const mapText = `ROUTE IMAGE: ${origin.toUpperCase()} > ${destination.toUpperCase()}`;
+        const mapImageUrl = mapBaseUrl + encodeURIComponent(mapText); 
+        
+        return (
+            <div className="relative">
+                <p className="text-sm text-yellow-400 p-2 bg-slate-700/80 rounded-t-xl absolute top-0 w-full z-10 text-center font-medium">
+                    *Visual Route Image Placeholder: Uses a static image.
+                </p>
+                
+                {mapLoading ? (
+                    <div className="flex items-center justify-center h-[300px] bg-slate-900 rounded-2xl border-4 border-slate-700">
+                         <svg className="animate-spin h-8 w-8 text-indigo-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                         <p className="ml-3 text-gray-400">Loading Route Data...</p>
+                    </div>
+                ) : (
+                    <img 
+                        src={mapImageUrl} 
+                        alt={`Route map from ${origin} to ${destination}`} 
+                        className="w-full h-[300px] rounded-2xl border-4 border-slate-700 shadow-xl object-cover mt-4" 
+                    />
+                )}
+
+                {/* Draw Metrics Overlay, adjusted position for the image */}
+                <div className="absolute bottom-5 left-1/2 transform -translate-x-1/2 p-2 bg-slate-900/80 rounded-lg shadow-lg">
+                    <p className="text-md font-semibold text-white">
+                        <Route size={16} className="text-cyan-400 inline mr-1"/> {mapData.mileage.toLocaleString()} mi 
+                        <span className="mx-2 text-gray-400">|</span> 
+                        <Clock size={16} className="text-indigo-400 inline mr-1"/> {mapData.time.toLocaleString()} hrs
+                    </p>
+                </div>
+            </div>
+        );
+    };
+
+    // Dedicated Load Planning Component
+    const RenderLoadPlanning = () => {
+        const remainingWeight = truckSpecs.maxWeight - totalWeight;
+        const cogIsSafe = loadCOG >= AXLE_WINDOW.min && loadCOG <= AXLE_WINDOW.max && totalWeight > 0;
+        
+        return (
+            <main className="flex-1 p-4 md:p-8 overflow-y-auto w-full md:w-auto min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-color-slate-950)_0%,_var(--tw-color-gray-900)_100%)]">
+                <h1 className="text-4xl font-extrabold text-white mb-6 md:mb-10 border-b border-slate-800 pb-3">
+                    Load Planning & Simulation
+                </h1>
+
+                {/* NOTE: Changed to grid-cols-1 lg:grid-cols-2 since the Live Route Map was removed */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                    
+                    {/* --- LEFT COLUMN: ROUTE, TRUCK, AND LOAD INPUTS (Now Wider on Large Screens) --- */}
+                    <div className="lg:col-span-1 space-y-6">
+
+                        {/* Trip Details & Order Number */}
+                        <div className="bg-slate-800 p-5 rounded-2xl">
+                            <h2 className="text-xl font-bold mb-4 text-white flex items-center space-x-2"><Route size={20} className="text-cyan-400"/><span>Trip Details</span></h2>
+                            <div className="space-y-4">
+                                {/* Order Number Input */}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-400 flex items-center"><ListOrdered size={16} className="mr-1 text-yellow-400"/> **Trip Order Number**</label>
+                                    <input 
+                                        type="text" 
+                                        value={orderNumber} 
+                                        onChange={(e) => setOrderNumber(e.target.value)} 
+                                        className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white" 
+                                        placeholder="e.g., KOF-12345"
+                                    />
+                                </div>
+                                
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-400 flex items-center"><MapPin size={16} className="mr-1 text-indigo-400"/> Origin / Pick-up</label>
+                                    <input 
+                                        type="text" 
+                                        value={origin} 
+                                        onChange={(e) => setOrigin(e.target.value)} 
+                                        className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white" 
+                                        placeholder="City, State"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-400 flex items-center"><Anchor size={16} className="mr-1 text-red-400"/> Destination / Drop-off</label>
+                                    <input 
+                                        type="text" 
+                                        value={destination} 
+                                        onChange={(e) => setDestination(e.target.value)} 
+                                        className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white" 
+                                        placeholder="City, State"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Truck Specs */}
+                        <div className="bg-slate-800 p-5 rounded-2xl h-fit">
+                            <h2 className="text-xl font-bold mb-3 text-white flex items-center space-x-2"><Truck size={20} className="text-cyan-400"/><span>Truck Specs (ft/lbs)</span></h2>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div className="col-span-2">
+                                    <label className="block text-sm font-medium text-gray-400">Length (ft)</label>
+                                    <input type="number" id="length" value={truckSpecs.length} onChange={handleTruckSpecChange} className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white"/>
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-400">Width (ft)</label>
+                                    <input type="number" id="width" value={truckSpecs.width} onChange={handleTruckSpecChange} className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white"/>
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-400">Max Weight (lbs)</label>
+                                    <input type="number" id="maxWeight" value={truckSpecs.maxWeight} onChange={handleTruckSpecChange} className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white"/>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        {/* Load Input Form */}
+                        <div className="bg-slate-800 p-5 rounded-2xl">
+                            <h2 className="text-xl font-bold mb-4 text-white flex items-center space-x-2"><Package size={20} className="text-cyan-400"/><span>Add Freight Load Details</span></h2>
+                            {error && <p className="text-sm text-red-400 italic mb-3">{error}</p>}
+                            
+                            {/* New Fields: Ref ID, Commodity, Quantity */}
+                            <div className="grid grid-cols-2 gap-3 mb-4">
+                                <div className="col-span-2">
+                                    <label className="block text-xs font-medium text-gray-400 flex items-center"><Hash size={12} className="mr-1 text-yellow-400"/> Load Reference ID (Pro #)</label>
+                                    <input 
+                                        type="text" 
+                                        id="loadRefId" 
+                                        value={loadInputs.loadRefId} 
+                                        onChange={handleLoadInputChange} 
+                                        className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white" 
+                                        placeholder="e.g., ABC12345"
+                                    />
+                                </div>
+                                <div className="col-span-1">
+                                    <label className="block text-xs font-medium text-gray-400 flex items-center"><Tag size={12} className="mr-1 text-indigo-400"/> Commodity / Item</label>
+                                    <input 
+                                        type="text" 
+                                        id="commodity" 
+                                        value={loadInputs.commodity} 
+                                        onChange={handleLoadInputChange} 
+                                        className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white" 
+                                        placeholder="e.g., Pallets of Paint"
+                                    />
+                                </div>
+                                <div className="col-span-1">
+                                    <label className="block text-xs font-medium text-gray-400 flex items-center"><Box size={12} className="mr-1 text-cyan-400"/> Quantity</label>
+                                    <input 
+                                        type="number" 
+                                        id="quantity" 
+                                        value={loadInputs.quantity} 
+                                        onChange={handleLoadInputChange} 
+                                        // Prevents up/down arrows from changing the value
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                                                e.preventDefault();
+                                            }
+                                        }}
+                                        className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white" 
+                                        placeholder="e.g., 20"
+                                    />
+                                </div>
+                            </div>
+                            
+                            {/* Dimensions and Weight */}
+                            <div className="grid grid-cols-4 gap-3 mb-4">
+                                {['loadLength', 'loadWidth', 'loadHeight'].map((id, idx) => (
+                                    <div key={id}>
+                                        <label className="block text-xs font-medium text-gray-400">{id.slice(4, 5)} (ft)</label>
+                                        <input 
+                                            type="number" 
+                                            id={id} 
+                                            value={loadInputs[id]} 
+                                            onChange={handleLoadInputChange} 
+                                            className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white" 
+                                            placeholder={idx === 0 ? "L" : idx === 1 ? "W" : "H"}
+                                        />
+                                    </div>
+                                ))}
+                                <div>
+                                    <label className="block text-xs font-medium text-gray-400">Weight (lbs)</label>
+                                    <input type="number" id="loadWeight" value={loadInputs.loadWeight} onChange={handleLoadInputChange} className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white" placeholder="Wt"/>
+                                </div>
+                            </div>
+
+                            <div className="mb-4">
+                                <label className="block text-sm font-medium text-gray-400">Delivery Date</label>
+                                <input type="date" id="deliveryDate" value={loadInputs.deliveryDate} onChange={handleLoadInputChange} className="w-full p-2 bg-slate-700 border border-slate-600 rounded-xl text-white"/>
+                            </div>
+                            
+                            <div className="flex items-center mb-6">
+                                <input 
+                                    type="checkbox" 
+                                    id="isStackable" 
+                                    checked={loadInputs.isStackable} 
+                                    onChange={handleLoadInputChange} 
+                                    className="h-4 w-4 text-indigo-500 rounded border-slate-600 bg-slate-700 focus:ring-indigo-500"
+                                />
+                                <label htmlFor="isStackable" className="ml-2 block text-sm text-gray-300">Load is Stackable</label>
+                            </div>
+                            
+                            <button onClick={handleAddLoad} className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl hover:bg-indigo-500 shadow-lg shadow-indigo-500/40 transition">Add Load to Manifest</button>
+                        </div>
+                    </div>
+
+                    {/* --- RIGHT COLUMN: VISUALIZATION & MANIFEST (Now full width) --- */}
+                    <div className="lg:col-span-1 space-y-6">
+                        
+                        {/* Truck Visualization */}
+                        <div className="bg-slate-800 p-5 rounded-2xl h-fit">
+                            <h2 className="text-xl font-bold mb-3 text-white flex items-center space-x-2"><Ruler size={20} className="text-cyan-400"/><span>Truck Visualization (Top Down)</span></h2>
+                            <div className="relative">
+                                <TruckCanvas 
+                                    packedLoads={packedLoads}
+                                    truckLengthFt={truckSpecs.length}
+                                    truckWidthFt={truckSpecs.width}
+                                    finalLengthUsed={finalLengthUsed}
+                                />
+                                <div className="absolute top-0 left-0 text-xs font-semibold px-1 py-0.5 bg-slate-700 text-white rounded-br-md opacity-90">CAB / FRONT (Last Out)</div>
+                                <div className="absolute top-0 right-0 text-xs font-semibold px-1 py-0.5 bg-slate-700 text-white rounded-bl-md opacity-90">TAIL / DOOR (First Out)</div>
+                            </div>
+                            
+                            {/* Route Data Displayed here instead of on map */}
+                            <div className="mt-4 p-3 bg-slate-700/50 rounded-xl text-center">
+                                <p className="text-md font-semibold text-white">
+                                    <Route size={16} className="text-cyan-400 inline mr-1"/> Total Mileage: **{mapData.mileage.toLocaleString()} mi**
+                                    <span className="mx-4 text-gray-400">|</span> 
+                                    <Clock size={16} className="text-indigo-400 inline mr-1"/> Driving Time: **{mapData.time.toLocaleString()} hrs**
+                                </p>
+                                {mapLoading && <p className="text-xs text-yellow-400 mt-1 animate-pulse">Calculating route details...</p>}
+                            </div>
+                        </div>
+
+                        {/* Summary & Manifest */}
+                        <div className="bg-slate-800 p-5 rounded-2xl h-fit">
+                            <h2 className="text-xl font-bold mb-4 text-white flex items-center space-x-2"><Scale size={20} className="text-cyan-400"/><span>Simulation Results & Manifest</span></h2>
+                            
+                            {/* COG Status */}
+                            <div className="border border-slate-700 p-3 rounded-xl mb-4 bg-slate-700/50">
+                                <p className="text-lg font-bold flex justify-between items-center">
+                                    Load Center of Gravity (COG):
+                                    <span className={`text-2xl font-mono ${cogIsSafe ? 'text-green-400' : (totalWeight > 0 ? 'text-red-400' : 'text-gray-500')}`}>
+                                        {loadCOG.toFixed(2)} ft
+                                    </span>
+                                </p>
+                                <p className="text-sm text-gray-400 mt-1">
+                                    Optimal Axle Zone: {AXLE_WINDOW.min} ft - {AXLE_WINDOW.max} ft
+                                    ({totalWeight === 0 ? 'No Load' : (cogIsSafe ? 'Safe' : 'Warning: Outside Axle Window')})
+                                </p>
+                            </div>
+
+                            {/* Consolidated Key Metrics Grid */}
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 border-b border-slate-700 pb-4 mb-4">
+                                <div>
+                                    <p className="text-sm text-gray-400">Total Weight</p>
+                                    <p className="text-2xl font-extrabold text-cyan-400">{totalWeight.toLocaleString(undefined, { maximumFractionDigits: 0 })} lbs</p>
+                                </div>
+                                <div>
+                                    <p className="text-sm text-gray-400">Remaining Capacity</p>
+                                    <p className={`text-2xl font-extrabold ${remainingWeight < 0 ? 'text-red-400' : 'text-green-400'}`}>
+                                        {remainingWeight.toLocaleString(undefined, { maximumFractionDigits: 0 })} lbs
+                                    </p>
+                                </div>
+                                <div>
+                                    <p className="text-sm text-gray-400">Total Loads</p>
+                                    <p className="text-2xl font-extrabold text-indigo-400">{loads.length}</p>
+                                </div>
+                                <div>
+                                    <p className="text-sm text-gray-400">Length Used</p>
+                                    <p className="text-2xl font-extrabold text-cyan-400">{((finalLengthUsed / truckSpecs.length) * 100).toFixed(1)}%</p>
+                                </div>
+                            </div>
+
+                            {/* Manifest Section */}
+                            <div className="pt-2">
+                                <div className="flex justify-between items-center mb-3">
+                                    <h3 className="text-lg font-semibold text-white flex items-center space-x-1"><Database size={18} className="text-cyan-400"/><span>Current Load Manifest ({loads.length})</span></h3>
+                                    <div className="space-x-2">
+                                         <button 
+                                            onClick={handleSaveTrip} 
+                                            disabled={loads.length === 0} 
+                                            className="text-green-400 text-xs py-1 px-3 rounded-xl hover:bg-slate-700 transition flex items-center bg-green-900/40 disabled:opacity-50"
+                                            title="Save current manifest as a permanent trip report"
+                                        >
+                                             <Briefcase size={14} className="mr-1"/>**Save Trip**
+                                         </button>
+                                         <button onClick={handleClearLoads} className="text-red-400 text-xs py-1 px-3 rounded-xl hover:bg-slate-700 transition flex items-center bg-red-900/40"><Trash2 size={14} className="mr-1"/>Clear All</button>
+                                    </div>
+                                </div>
+                                <LoadList loads={loads} onDelete={handleDeleteLoad} />
+                            </div>
+
+                        </div>
+                    </div>
+                </div>
+            </main>
+        );
+    };
+
+    // Dashboard component (Unchanged)
+    const RenderDashboard = () => {
+        const remainingWeight = truckSpecs.maxWeight - totalWeight;
+        const cogIsSafe = loadCOG >= AXLE_WINDOW.min && loadCOG <= AXLE_WINDOW.max && totalWeight > 0;
+        
+        return (
+            <main className="flex-1 p-4 md:p-8 overflow-y-auto w-full md:w-auto min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-color-slate-950)_0%,_var(--tw-color-gray-900)_100%)]">
+                <h1 className="text-4xl font-extrabold text-white mb-6 md:mb-10 border-b border-slate-800 pb-3">
+                    Logistics Intelligence Dashboard
+                </h1>
+
+                {/* --- LIVE DATA CARDS --- */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-10">
+                    <LiveDataCard title="Live Freight Intelligence" icon={Zap}>
+                        {freightNews.loading ? (
+                            <p className="animate-pulse text-yellow-400">Fetching market news...</p>
+                        ) : (
+                            <ul className="list-disc pl-5 space-y-2 text-gray-300">
+                                {freightNews.data && freightNews.data.map((item, index) => (
+                                    <li key={index} className="text-sm border-b border-slate-700 pb-1">{item}</li>
+                                ))}
+                            </ul>
+                        )}
+                    </LiveDataCard>
+
+                    <LiveDataCard title="Route Conditions" icon={Cloud}>
+                        <select 
+                            onChange={(e) => setSelectedRoute(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:ring-indigo-500 transition mb-3"
+                        >
+                            {MOCK_ROUTES.map((route) => (
+                                <option key={route.name} value={route.query}>{route.name}</option>
+                            ))}
+                        </select>
+                        {routeConditions.loading ? (
+                            <p className="animate-pulse text-yellow-400">Checking current travel conditions...</p>
+                        ) : (
+                            <p className="text-sm">{routeConditions.data}</p>
+                        )}
+                    </LiveDataCard>
+                    
+                    <LiveDataCard title="Market Intelligence" icon={DollarSign}>
+                        <select 
+                            onChange={(e) => setSelectedState(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:ring-indigo-500 transition mb-3"
+                        >
+                            {US_STATES.map((state) => (
+                                <option key={state} value={state}>{state}</option>
+                            ))}
+                        </select>
+                        {marketIntelligence.loading ? (
+                            <p className="animate-pulse text-yellow-400">Fetching state data...</p>
+                        ) : (
+                            marketIntelligence.data && (
+                                <div className="space-y-2">
+                                    <p className="text-base font-semibold">Avg. LTL Rate/Mile: <span className="text-cyan-400">${marketIntelligence.data.rate}</span></p>
+                                    <p className="text-base font-semibold">Avg. Diesel Price/Gal: <span className="text-yellow-400">${marketIntelligence.data.fuel}</span></p>
+                                </div>
+                            )
+                        )}
+                    </LiveDataCard>
+                </div>
+            </main>
+        );
+    };
+
+    // UPDATED: Render Reports Component with List/Detail view, Edit/Delete
+    const RenderReports = () => {
+        const ReportListView = () => (
+            <div className="space-y-4">
+                <h2 className="text-3xl font-bold text-white flex items-center space-x-3 border-b border-slate-700 pb-3">
+                    <ListOrdered size={28} className="text-cyan-400" />
+                    <span>Trip History ({savedTrips.length})</span>
+                </h2>
+                <div className="bg-slate-800 rounded-2xl overflow-hidden shadow-xl">
+                    <div className="overflow-x-auto">
+                        <table className="min-w-full divide-y divide-slate-700">
+                            <thead className="bg-slate-700/50">
+                                <tr>
+                                    {['Date', 'Order #', 'Route', 'Loads', 'Weight (lbs)', 'COG (ft)', 'Actions'].map(header => (
+                                        <th key={header} className="px-6 py-3 text-left text-xs font-medium text-gray-300 uppercase tracking-wider">{header}</th>
+                                    ))}
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-700">
+                                {savedTrips.map((trip) => (
+                                    <tr key={trip.id} className="hover:bg-slate-700 transition">
+                                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-cyan-400">{trip.date}</td>
+                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-yellow-400">{trip.orderNumber}</td>
+                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-300">{trip.origin} to {trip.destination}</td>
+                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-indigo-400">{trip.loads.length}</td>
+                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-white">{trip.totalWeight.toLocaleString(undefined, { maximumFractionDigits: 0 })}</td>
+                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-white">{trip.loadCOG.toFixed(2)}</td>
+                                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
+                                            <button 
+                                                onClick={(e) => { e.stopPropagation(); setSelectedReportId(trip.id); }}
+                                                className="text-indigo-400 hover:text-indigo-300 p-1 rounded-full hover:bg-slate-600 transition"
+                                                title="View Details"
+                                            >
+                                                <BarChart3 size={18} />
+                                            </button>
+                                            <button 
+                                                onClick={(e) => { e.stopPropagation(); handleDeleteTrip(trip.id); }}
+                                                className="text-red-400 hover:text-red-300 p-1 rounded-full hover:bg-slate-600 transition"
+                                                title="Delete Trip"
+                                            >
+                                                <Trash2 size={18} />
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        );
+
+        const DetailedReportView = () => {
+            const trip = savedTrips.find(t => t.id === selectedReportId);
+            if (!trip) return null; // Should not happen
+
+            return (
+                <div className="bg-slate-800 p-6 rounded-2xl shadow-xl space-y-6">
+                    <div className="flex justify-between items-center border-b border-slate-700 pb-3">
+                        <h2 className="text-3xl font-bold text-cyan-400 flex items-center space-x-3">
+                            <Briefcase size={28} />
+                            <span>Trip Report: {trip.orderNumber}</span>
+                        </h2>
+                        <button 
+                            onClick={() => setSelectedReportId(null)} 
+                            className="bg-slate-700 text-white py-2 px-4 rounded-xl hover:bg-slate-600 transition flex items-center"
+                        >
+                            <Menu size={18} className="mr-2"/> Back to History
+                        </button>
+                    </div>
+                    
+                    {/* Report Section 1: Trip & Route Summary */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 p-4 border border-slate-700 rounded-xl">
+                        <div className="md:col-span-3 text-lg font-semibold text-white mb-2">Trip Summary</div>
+                        <ReportDetail label="Date Saved" value={trip.date} color="text-yellow-400"/>
+                        <ReportDetail label="Origin" value={trip.origin} color="text-indigo-400"/>
+                        <ReportDetail label="Destination" value={trip.destination} color="text-red-400"/>
+                        <ReportDetail label="Total Mileage" value={`${trip.mapData.mileage.toLocaleString()} mi`} />
+                        <ReportDetail label="Driving Time" value={`${trip.mapData.time.toLocaleString()} hrs`} />
+                        <ReportDetail label="Truck Length" value={`${trip.truckSpecs.length} ft`} />
+                    </div>
+                    
+                    {/* Report Section 2: Load Simulation Summary */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 p-4 border border-slate-700 rounded-xl">
+                        <div className="md:col-span-3 text-lg font-semibold text-white mb-2">Load Simulation Summary</div>
+                        <ReportDetail label="Total Weight" value={`${trip.totalWeight.toLocaleString()} lbs`} color={trip.totalWeight > trip.truckSpecs.maxWeight ? 'text-red-400' : 'text-green-400'}/>
+                        <ReportDetail label="Max Capacity" value={`${trip.truckSpecs.maxWeight.toLocaleString()} lbs`} />
+                        <ReportDetail label="COG Location" value={`${trip.loadCOG.toFixed(2)} ft`} color={trip.loadCOG >= AXLE_WINDOW.min && trip.loadCOG <= AXLE_WINDOW.max ? 'text-green-400' : 'text-yellow-400'}/>
+                        <ReportDetail label="Total Loads" value={`${trip.loads.length}`} />
+                        <ReportDetail label="Length Used" value={`${trip.finalLengthUsed.toFixed(2)} ft`} />
+                        <ReportDetail label="Load Volume" value={`${trip.totalVolume.toFixed(2)} CuFt`} />
+                    </div>
+
+                    {/* Report Section 3: Detailed Manifest */}
+                    <div>
+                        <h3 className="text-xl font-bold text-white mt-4 mb-4 flex items-center space-x-2">
+                            <Package size={20} className="text-cyan-400"/>
+                            <span>Detailed Manifest</span>
+                        </h3>
+                        <div className="overflow-x-auto">
+                            <table className="min-w-full divide-y divide-slate-700 rounded-xl">
+                                <thead className="bg-slate-700/50">
+                                    <tr>
+                                        {['ID', 'Ref #', 'Commodity', 'Weight (lbs)', 'L x W x H (ft)', 'Date', 'Stackable', 'Start (ft)'].map(header => (
+                                            <th key={header} className="px-6 py-3 text-left text-xs font-medium text-gray-300 uppercase tracking-wider">{header}</th>
+                                        ))}
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-700">
+                                    {trip.loads.map((load, index) => (
+                                        <tr key={load.id} className="hover:bg-slate-700 transition">
+                                            <td className="px-6 py-4 whitespace-nowrap font-medium text-cyan-400">#{load.id}</td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-yellow-400">{load.loadRefId}</td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-white">{load.commodity}</td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-white">{load.weightLbs.toLocaleString()}</td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-gray-300">{load.lengthFt}x{load.widthFt}x{load.heightFt}</td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-gray-300">{load.deliveryDate}</td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${
+                                                    load.isStackable ? 'bg-green-600/50 text-green-300' : 'bg-red-600/50 text-red-300'
+                                                }`}>
+                                                    {load.isStackable ? 'Yes' : 'No'}
+                                                </span>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-gray-300">{load.xOffset.toFixed(2)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    
+                    <div className="mt-8 pt-4 border-t border-slate-700">
+                         <button 
+                            onClick={() => handleDeleteTrip(trip.id)} 
+                            className="bg-red-600 text-white font-bold py-2 px-6 rounded-xl hover:bg-red-500 transition flex items-center"
+                        >
+                            <Trash2 size={18} className="mr-2"/>Permanently Delete This Report
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+
+        if (savedTrips.length === 0 && !selectedReportId) {
+            return (
+                <main className="flex-1 p-4 md:p-8 overflow-y-auto w-full min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-color-slate-950)_0%,_var(--tw-color-gray-900)_100%)]">
+                    <h1 className="text-4xl font-extrabold text-white mb-10 border-b border-slate-800 pb-3">
+                        Load Planning Reports
+                    </h1>
+                    <div className="bg-slate-800 p-8 rounded-2xl text-center">
+                        <Briefcase size={40} className="mx-auto text-indigo-400 mb-4"/>
+                        <h2 className="text-2xl font-bold text-white mb-2">No Saved Trip Reports</h2>
+                        <p className="text-gray-400">
+                            Go to **Load Planning** to add loads and click **Save Trip** to generate a report here.
+                        </p>
+                        <button 
+                            onClick={() => setActivePage('Load Planning')}
+                            className="mt-6 bg-indigo-600 text-white font-bold py-2 px-6 rounded-xl hover:bg-indigo-500 transition"
+                        >
+                            Go to Planning
+                        </button>
+                    </div>
+                </main>
+            );
+        }
+
+        return (
+            <main className="flex-1 p-4 md:p-8 overflow-y-auto w-full min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-color-slate-950)_0%,_var(--tw-color-gray-900)_100%)]">
+                <h1 className="text-4xl font-extrabold text-white mb-6 md:mb-10 border-b border-slate-800 pb-3">
+                    Load Planning Reports
+                </h1>
+
+                <div className="max-w-7xl mx-auto">
+                    {selectedReportId ? <DetailedReportView /> : <ReportListView />}
+                </div>
+
+            </main>
+        );
+    };
+
+    const CoverPage = () => (
+        <div id="coverPage" className="min-h-screen flex items-center justify-center bg-[#0F172A] relative overflow-hidden">
+            <div className="absolute inset-0 z-0 opacity-20" style={{ backgroundImage: 'radial-gradient(circle at 10% 50%, #06B6D4 0%, transparent 50%), radial-gradient(circle at 90% 50%, #4F46E5 0%, transparent 50%)' }}></div>
+            
+            <div className="max-w-xl mx-auto p-8 relative z-10">
+                <div className="p-8 rounded-3xl backdrop-filter backdrop-blur-md bg-white/5 border border-indigo-500/30 text-center shadow-2xl transition-all duration-500 ease-in-out cover-card">
+                    
+                    <div className="mb-8 flex flex-col items-center">
+                        <svg width="100" height="50" viewBox="0 0 140 60" className="mx-auto scale-75" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <rect x="0" y="0" width="140" height="60" rx="12" fill="white" opacity="0.15"/>
+                            <rect x="5" y="5" width="130" height="50" rx="8" fill="#4F46E5"/>
+                            <text x="70" y="38" fontFamily="'Inter', sans-serif" fontSize="38" fontWeight="900" textAnchor="middle" fill="white">LDL</text>
+                            <line x1="20" y1="52" x2="120" y2="52" stroke="#06B6D4" strokeWidth="2" strokeLinecap="round" strokeDasharray="8, 4"/>
+                        </svg>
+                        <p className="text-sm font-light tracking-widest uppercase mt-2 text-gray-300">Load Direct Logistics</p>
+                    </div>
+                    
+                    <h1 className="text-5xl font-extrabold mb-2 leading-tight text-white">
+                        Freight Calculator
+                    </h1>
+                    <h2 className="text-lg font-light mb-10 text-cyan-400">
+                        Precision LTL Planning & Real-Time Intelligence
+                    </h2>
+                    
+                    <button 
+                        onClick={() => setActivePage('Load Planning')}
+                        className="bg-indigo-600 text-white font-bold py-3 px-12 rounded-full text-xl shadow-2xl transition transform hover:scale-105 duration-300 neon-button"
+                        style={{boxShadow: '0 0 10px #4F46E5, 0 0 20px #4F46E5, 0 0 30px #4F46E5'}}
+                    >
+                        Start Planning
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+
+
+    return (
+        <div className="min-h-screen font-sans">
+            {activePage === 'Cover' && <CoverPage />}
+            {activePage === 'Dashboard' && (
+                <div className="flex">
+                    <Sidebar />
+                    <RenderDashboard />
+                </div>
+            )}
+            {activePage === 'Load Planning' && (
+                <div className="flex">
+                    <Sidebar />
+                    <RenderLoadPlanning />
+                </div>
+            )}
+            {activePage === 'Settings' && (
+                <div className="flex">
+                    <Sidebar />
+                    <RenderSettings />
+                </div>
+            )}
+            {activePage === 'Reports' && (
+                <div className="flex">
+                    <Sidebar />
+                    {savedTrips.length === 0 && !selectedReportId ? <RenderReports /> : <RenderReports />}
+                </div>
+            )}
+        </div>
+    );
+};
+
+export default App;
